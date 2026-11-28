@@ -1,0 +1,166 @@
+# Ready-to-adapt Kubernetes manifests for ArgoCD / GitOps (namespace: lab)
+# Replace <S3_SECRET_NAME> with your existing SeaweedFS / S3 credentials secret name.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: medialake-state
+  namespace: lab
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: medialake
+  namespace: lab
+  labels:
+    app: medialake
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: medialake
+  template:
+    metadata:
+      labels:
+        app: medialake
+    spec:
+      containers:
+        - name: medialake
+          image: ghcr.io/quentinvarloteaux/medialake-rs:main
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: 4195
+          env:
+            - name: HTTP_ADDR
+              value: "0.0.0.0:4195"
+            - name: STATE_DB_PATH
+              value: "/data/medialake-state.redb"
+            - name: KAFKA_BROKERS
+              value: "lab-kafka-kafka-bootstrap.lab.svc.cluster.local:9092"
+            - name: KAFKA_GROUP_ID
+              value: "medialake-watch-sessions"
+            - name: ICEBERG_REST_URI
+              value: "http://lakekeeper.lab.svc.cluster.local:8181/catalog"
+            - name: ICEBERG_WAREHOUSE
+              value: "lab"
+            - name: ICEBERG_NAMESPACE
+              value: "lab"
+            - name: S3_ENDPOINT
+              value: "http://seaweedfs.lab.svc.cluster.local:8333"
+            - name: S3_REGION
+              value: "us-east-1"
+            - name: S3_PATH_STYLE_ACCESS
+              value: "true"
+            - name: ICEBERG_FLUSH_SECS
+              value: "300"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: <S3_SECRET_NAME>
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: <S3_SECRET_NAME>
+                  key: AWS_SECRET_ACCESS_KEY
+          volumeMounts:
+            - name: state
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: medialake-state
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: medialake
+  namespace: lab
+  labels:
+    app: medialake
+spec:
+  selector:
+    app: medialake
+  ports:
+    - name: http
+      port: 4195
+      targetPort: http
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: medialake-iceberg-maintenance
+  namespace: lab
+spec:
+  schedule: "0 6 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: maintenance
+              image: ghcr.io/quentinvarloteaux/medialake-rs:main
+              args: ["maintenance"]
+              env:
+                - name: ICEBERG_REST_URI
+                  value: "http://lakekeeper.lab.svc.cluster.local:8181/catalog"
+                - name: ICEBERG_WAREHOUSE
+                  value: "lab"
+                - name: ICEBERG_NAMESPACE
+                  value: "lab"
+                - name: S3_ENDPOINT
+                  value: "http://seaweedfs.lab.svc.cluster.local:8333"
+                - name: S3_REGION
+                  value: "us-east-1"
+                - name: S3_PATH_STYLE_ACCESS
+                  value: "true"
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: <S3_SECRET_NAME>
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: <S3_SECRET_NAME>
+                      key: AWS_SECRET_ACCESS_KEY
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 1000m
+                  memory: 256Mi
