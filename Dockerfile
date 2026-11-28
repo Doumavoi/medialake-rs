@@ -21,7 +21,7 @@ FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=builder /src/target/release/medialake /usr/local/bin/medialake
 
 EXPOSE 4195
-USER nonroot:nonroot
+USER 65532:65532
 
 ENTRYPOINT ["/usr/local/bin/medialake"]
 CMD ["serve"]

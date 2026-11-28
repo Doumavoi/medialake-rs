@@ -1,5 +1,5 @@
 # Ready-to-adapt Kubernetes manifests for ArgoCD / GitOps (namespace: lab)
-# Replace <S3_SECRET_NAME> with your existing SeaweedFS / S3 credentials secret name.
+# Hardened for PodSecurity `restricted` and `lab-low` PriorityClass.
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -32,6 +32,14 @@ spec:
       labels:
         app: medialake
     spec:
+      priorityClassName: lab-low
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: medialake
           image: ghcr.io/doumavoi/medialake-rs:main
@@ -62,16 +70,14 @@ spec:
               value: "true"
             - name: ICEBERG_FLUSH_SECS
               value: "300"
-            - name: AWS_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef:
-                  name: <S3_SECRET_NAME>
-                  key: AWS_ACCESS_KEY_ID
-            - name: AWS_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: <S3_SECRET_NAME>
-                  key: AWS_SECRET_ACCESS_KEY
+          envFrom:
+            - secretRef:
+                name: lab-s3-credentials
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: state
               mountPath: /data
@@ -129,7 +135,14 @@ spec:
     spec:
       template:
         spec:
+          priorityClassName: lab-low
           restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: maintenance
               image: ghcr.io/doumavoi/medialake-rs:main
@@ -147,16 +160,14 @@ spec:
                   value: "us-east-1"
                 - name: S3_PATH_STYLE_ACCESS
                   value: "true"
-                - name: AWS_ACCESS_KEY_ID
-                  valueFrom:
-                    secretKeyRef:
-                      name: <S3_SECRET_NAME>
-                      key: AWS_ACCESS_KEY_ID
-                - name: AWS_SECRET_ACCESS_KEY
-                  valueFrom:
-                    secretKeyRef:
-                      name: <S3_SECRET_NAME>
-                      key: AWS_SECRET_ACCESS_KEY
+              envFrom:
+                - secretRef:
+                    name: lab-s3-credentials
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
               resources:
                 requests:
                   cpu: 50m
