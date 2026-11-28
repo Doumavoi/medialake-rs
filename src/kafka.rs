@@ -5,7 +5,7 @@ use crate::relay::EventPublisher;
 use crate::sessionizer::Sessionizer;
 use anyhow::{Context, Result};
 use chrono::Utc;
-use krafka::consumer::AutoOffsetReset;
+use krafka::consumer::{AutoOffsetReset, GroupProtocol};
 use krafka::producer::Producer;
 use krafka::{Kafka, Record};
 use serde_json::json;
@@ -77,6 +77,7 @@ pub async fn run_sessions_consumer(
 
     let consumer = kafka
         .consumer(&cfg.kafka_group_id)
+        .group_protocol(GroupProtocol::Consumer)
         .auto_offset_reset(reset)
         .enable_auto_commit(false)
         .build()
