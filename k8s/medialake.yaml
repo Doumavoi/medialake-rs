@@ -34,7 +34,7 @@ spec:
     spec:
       containers:
         - name: medialake
-          image: ghcr.io/quentinvarloteaux/medialake-rs:main
+          image: ghcr.io/doumavoi/medialake-rs:main
           args: ["serve"]
           ports:
             - name: http
@@ -132,7 +132,7 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: maintenance
-              image: ghcr.io/quentinvarloteaux/medialake-rs:main
+              image: ghcr.io/doumavoi/medialake-rs:main
               args: ["maintenance"]
               env:
                 - name: ICEBERG_REST_URI
