@@ -7,7 +7,7 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
@@ -79,6 +79,19 @@ async fn webhook_radarr(State(state): State<RelayState>, body: Bytes) -> impl In
     handle_webhook(state, "radarr", body).await
 }
 
+/// The reception time, or the time the sender says the event happened
+/// (`occurred_at_ms`, set on events it had to hold back and resend). Ignored
+/// when it is in the future or more than 7 days old.
+fn event_time(payload: &Value, now: DateTime<Utc>) -> DateTime<Utc> {
+    payload
+        .get("occurred_at_ms")
+        .and_then(Value::as_str)
+        .and_then(|ms| ms.parse().ok())
+        .and_then(DateTime::from_timestamp_millis)
+        .filter(|at| *at <= now && now - *at <= TimeDelta::days(7))
+        .unwrap_or(now)
+}
+
 async fn handle_webhook(state: RelayState, source: &str, body: Bytes) -> impl IntoResponse {
     // Match Redpanda Connect behavior: parse JSON or fall back to raw UTF-8 string
     let payload: Value = serde_json::from_slice(&body)
@@ -86,7 +99,8 @@ async fn handle_webhook(state: RelayState, source: &str, body: Bytes) -> impl In
 
     let envelope = json!({
         "source": source,
-        "received_at": Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "received_at": event_time(&payload, Utc::now())
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "payload": payload,
     });
 
@@ -291,6 +305,19 @@ mod tests {
         assert_eq!(v["payload"]["user"], "quentin");
         assert!(v["received_at"].as_str().unwrap().ends_with('Z'));
         assert_eq!(metrics.webhook_jellyfin_total.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_resent_event_keeps_the_time_it_happened() {
+        let now = DateTime::from_timestamp_millis(1_700_000_000_000).unwrap();
+        let at = |ms: i64| event_time(&json!({ "occurred_at_ms": ms.to_string() }), now);
+        let hour_ago = now - TimeDelta::hours(1);
+        assert_eq!(at(hour_ago.timestamp_millis()), hour_ago);
+        // Future, too old, unreadable or absent: the reception time.
+        assert_eq!(at(now.timestamp_millis() + 1), now);
+        assert_eq!(at((now - TimeDelta::days(8)).timestamp_millis()), now);
+        assert_eq!(event_time(&json!({ "occurred_at_ms": "soon" }), now), now);
+        assert_eq!(event_time(&json!("plain text"), now), now);
     }
 
     #[tokio::test]
